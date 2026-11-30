@@ -390,7 +390,10 @@
 
   /* Table cells — compact */
   .th, .thCenter, .thRight { font-size: 0.7rem; padding: 6px 4px !important; }
-  td { padding: 8px 4px !important; font-size: 0.8rem; }
+  /* Scoped to the count table: a bare `td` isn't scoped by CSS modules and leaked
+     onto every table on the page (it broke printed count sheets, PR #25).
+     :where() keeps the old bare-`td` specificity so .tdName etc. still win as before. */
+  :where(.table) td { padding: 8px 4px !important; font-size: 0.8rem; }
   .tdName { max-width: 140px; }
 
   /* Count input — large touch targets */

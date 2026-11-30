@@ -1694,6 +1694,7 @@ export default function Dashboard() {
       {isAll && locationData.length > 0 && (
         <div className={styles.rankingWrap}>
           <div className={styles.rankingHeader}>Location Performance — {periodKey}</div>
+          <div className={styles.rankingScroll}>
           <table className={styles.rankingTable}>
             <thead>
               <tr>
@@ -1720,6 +1721,7 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

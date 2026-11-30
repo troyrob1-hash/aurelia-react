@@ -62,6 +62,9 @@
 /* ── Location ranking ── */
 .rankingWrap   { margin-top:24px;background:white;border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden; }
 .rankingHeader { padding:12px 20px;background:#1a1a1a;color:white;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.08em; }
+/* Scrolls sideways inside the card when the table is wider than it (phones);
+   a no-op when it fits. The card itself keeps overflow:hidden for its corners. */
+.rankingScroll { overflow-x:auto;-webkit-overflow-scrolling:touch; }
 .rankingTable  { width:100%;border-collapse:collapse;font-size:13px; }
 .rankingTable thead tr { background:#fafafa;border-bottom:1px solid var(--border); }
 .rankingTable th { padding:9px 16px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#999;letter-spacing:.05em; }
@@ -76,5 +79,10 @@
   .kpiStrip { grid-template-columns:repeat(3,1fr); }
   .kpiV { font-size:15px; }
   .thVal:nth-child(4),.thVal:nth-child(5) { display:none; }
-  td:nth-child(4),td:nth-child(5) { display:none; }
+  /* Scoped to the P&L table (pairs with .thVal above). Bare `td` leaked onto every
+     table on the page — it hid the ranking table's EBITDA cells under visible
+     headers, and dropped Eaches/Notes from printed count sheets (PR #25). :where() keeps the old specificity. */
+  :where(.table) td:nth-child(4),:where(.table) td:nth-child(5) { display:none; }
+  /* Ranking table keeps all 5 columns: one line per cell, scroll sideways instead of wrapping. */
+  .rankingTable th, .rankingTable td { white-space:nowrap; }
 }
