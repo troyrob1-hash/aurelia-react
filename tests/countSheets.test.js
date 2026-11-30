@@ -206,6 +206,29 @@ describe('print wiring', () => {
     expect(CSS).toMatch(/#count-sheet-print-root \{ display: none; \}/)   // off-screen otherwise
   })
 
+  // Regression: only page 1 printed. A letter page is narrower than 900px, so
+  // index.css's mobile block (html, body { overflow-x: hidden } on top of
+  // html, body, #root { height: 100% }) applied during print and clipped the
+  // body to one page. The print block must undo both, for all three elements.
+  it('print CSS resets height and overflow on html, body and #root (else only page 1 prints)', () => {
+    const css = CSS.replace(/\/\*[\s\S]*?\*\//g, '')   // the header comment mentions "@media print"
+    const start = css.indexOf('@media print')
+    expect(start).toBeGreaterThan(-1)
+    let depth = 0, end = start
+    for (let i = css.indexOf('{', start); i < css.length; i++) {
+      if (css[i] === '{') depth++
+      else if (css[i] === '}' && --depth === 0) { end = i; break }
+    }
+    const print = css.slice(css.indexOf('{', start) + 1, end)
+    const decl = sel => [...print.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, s]) => s.split(',').map(x => x.trim()).includes(sel))
+      .map(([, , body]) => body).join(';')
+    for (const sel of ['html', 'body', '#root']) {
+      expect(decl(sel), sel).toMatch(/height:\s*auto\s*!important/)
+      expect(decl(sel), sel).toMatch(/overflow:\s*visible\s*!important/)
+    }
+  })
+
   it('a row cannot wrap and push a page past one sheet of paper', () => {
     expect(CSS).toMatch(/\.cs-table td \{[^}]*white-space: nowrap/)
   })
