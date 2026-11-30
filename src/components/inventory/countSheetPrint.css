@@ -60,12 +60,30 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Pin the cell box against app CSS that leaks in at print width. A printed page
+   lays out at ~720–816px, under the app's phone breakpoints, and CSS modules do
+   not scope bare element selectors, so these land on the sheet:
+     Inventory.module.css (max-width: 768px)  td { padding: 8px 4px !important; font-size: 0.8rem }
+       → rows print ~40px instead of 0.32in and 22 rows overflow the sheet
+     Dashboard.module.css (max-width: 900px)  td:nth-child(4), td:nth-child(5) { display: none }
+       → Eaches and Notes vanish once Dashboard has been opened in the tab
+   Higher specificity + !important wins over both, on screen and in print. */
+.cs-page .cs-table td {
+  display: table-cell !important;
+  box-sizing: border-box !important;
+  padding: 0 4pt !important;
+  font-size: 11pt;
+  line-height: normal;
+}
+.cs-page .cs-table th { display: table-cell !important; padding: 3pt 4pt !important; }
 .cs-col-item { width: 38%; }
 .cs-col-pack { width: 18%; font-size: 9.5pt; color: #333; }
+.cs-page .cs-table td.cs-col-pack { font-size: 9.5pt; }
 .cs-col-packs, .cs-col-eaches { width: 12%; }
 .cs-col-notes { width: 20%; }
 .cs-box {
   display: block;
+  box-sizing: border-box;
   height: 0.24in;
   border: 1.5px solid #000;
   border-radius: 2pt;
@@ -93,7 +111,13 @@
   html, body, #root { height: auto !important; overflow: visible !important; }
   body > *:not(#count-sheet-print-root) { display: none !important; }
   #count-sheet-print-root { display: block; }
-  .cs-page { break-after: page; page-break-after: always; min-height: 0; height: 10in; }
+  /* min-height, never a fixed height: a fixed 10in box let overflowing rows and
+     the footer paint over the top of the next sheet. If a sheet ever outgrows the
+     page it now continues onto its own extra page instead of overlapping.
+     9.9in, not the full 10in printable height: at exactly 10in sub-pixel rounding
+     let the footer's descenders slice onto the top of the next sheet. */
+  .cs-page { break-after: page; page-break-after: always; min-height: 9.9in; height: auto; }
+  .cs-table tr { break-inside: avoid; page-break-inside: avoid; }
   .cs-page:last-child { break-after: auto; page-break-after: auto; }
 }
 
