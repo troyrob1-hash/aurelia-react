@@ -69,9 +69,9 @@ describe('Sheet button', () => {
 })
 
 describe('View menu', () => {
-  it('Grouped / A–Z / Show last week\'s counts / Show variance call the same setters', () => {
+  it('Grouped / All items / Show last week\'s counts / Show variance call the same setters', () => {
     const h = setup()
-    open('View'); fireEvent.click(item('A–Z'))
+    open('View'); fireEvent.click(item('All items'))
     expect(h.onViewModeChange).toHaveBeenCalledWith('flat')
     open('View'); fireEvent.click(item("Show last week's counts"))
     expect(h.onShowPriorChange).toHaveBeenCalledWith(false)

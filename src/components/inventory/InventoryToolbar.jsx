@@ -24,7 +24,7 @@ export default function InventoryToolbar({
   const viewItems = close => (<>
     <MenuHeading>View</MenuHeading>
     <MenuItem kind="radio" checked={viewMode === 'grouped'} onSelect={() => onViewModeChange('grouped')} close={close} title="Group items by category">Grouped</MenuItem>
-    <MenuItem kind="radio" checked={viewMode === 'flat'} onSelect={() => onViewModeChange('flat')} close={close} title="Show all items A-Z, no categories">A–Z</MenuItem>
+    <MenuItem kind="radio" checked={viewMode === 'flat'} onSelect={() => onViewModeChange('flat')} close={close} title="Show every item in one list, in shelf order, no categories">All items</MenuItem>
     <MenuDivider />
     <MenuItem kind="checkbox" checked={showPrior} onSelect={() => onShowPriorChange(!showPrior)} close={close} title="Off = blind count: hides the Prior column, the prior hint in the count boxes and the variance alerts">Show last week's counts</MenuItem>
     <MenuItem kind="checkbox" checked={showVariance} onSelect={() => onShowVarianceChange(!showVariance)} close={close} title="Off hides the Variance column">Show variance</MenuItem>

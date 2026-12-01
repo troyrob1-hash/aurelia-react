@@ -18,6 +18,8 @@ import { arrayMove, planMoveTo } from '@/lib/shelfOrder'
 //   draggingId    — id of the row currently being dragged (for styling), or null
 //   moveTo(groupKey, itemId, n) — typed move to sheet place n; same optimistic
 //                    order update + same onReorder as a drop (see planMoveTo)
+//   setGroupOrder(groupKey, ids) — replace a whole group's order (Sort A to Z);
+//                    same optimistic update + same onReorder as a drop
 
 const EDGE = 64        // px from the scroll edge where auto-scroll engages
 const MAX_SPEED = 16   // px/frame at the very edge, scaled down toward EDGE
@@ -188,6 +190,17 @@ export function useDragReorder({ groups, onReorder }) {
     return true
   }, [onReorder])
 
+  // Whole-sheet reorder (Sort A to Z): same two steps as a drop — the on-screen
+  // order first (local order only re-seeds on a membership change, so skipping
+  // this would leave the list showing the old order), then onReorder → the
+  // same persist path as a drag.
+  const setGroupOrder = useCallback((groupKey, ids) => {
+    if (!Array.isArray(ids) || !ids.length) return false
+    setOrder(o => ({ ...o, [groupKey]: ids }))
+    onReorder?.(groupKey, ids)
+    return true
+  }, [onReorder])
+
   // Apply the live order to the groups handed back for rendering.
   const orderedGroups = (groups || []).map(g => {
     const ord = order[g.key]
@@ -199,5 +212,5 @@ export function useDragReorder({ groups, onReorder }) {
     return { ...g, items }
   })
 
-  return { groups: orderedGroups, getHandleProps, registerRow, draggingId, moveTo }
+  return { groups: orderedGroups, getHandleProps, registerRow, draggingId, moveTo, setGroupOrder }
 }

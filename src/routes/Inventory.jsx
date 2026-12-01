@@ -1590,7 +1590,7 @@ export default function Inventory() {
           </div>
         )}
 
-        {/* Item Sections (category groups, or one flat A-Z group).
+        {/* Item Sections (category groups, or one flat "All items" group in shelf order).
             Arrange mode swaps the counting table for the isolated ArrangeList
             (drag-reorder UI), wrapped in an ErrorBoundary so a fault there can
             never crash counting. */}
@@ -1611,7 +1611,7 @@ export default function Inventory() {
             {cat.isFlat ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                 <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
-                  All Items (A–Z)
+                  All items
                   <span style={{ marginLeft: 10, fontSize: 12, fontWeight: 500, color: '#64748b' }}>
                     {flatSummary.counted}/{flatSummary.total} counted
                   </span>
