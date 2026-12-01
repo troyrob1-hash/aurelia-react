@@ -5,6 +5,7 @@
 // are reported here; the caller turns them into a toast / confirm.
 
 import * as XLSX from 'xlsx'
+import { parseOrderCell } from '@/lib/sheetOrder'
 
 // Priority order for Fooda inventory templates. Managers upload the WHOLE
 // multi-sheet OneDrive workbook; the item data lives on "INVItems", which may
@@ -16,9 +17,10 @@ const normSheet = (s) => String(s).toLowerCase().replace(/[\s_]+/g, '')
 
 // The export's category list: an xlsx "Sheets" tab, or CSV lines starting
 // "Sheet," above the header row. Columns: Sheet (label), Key, Color,
-// Background, Keywords ("|"-separated).
+// Background, Keywords ("|"-separated), Order ("A to Z" / "Custom" — the
+// sheet's order mode, sheetOrder.js; blank in files from before modes).
 const SHEETS_TAB = 'Sheets'
-export const SHEET_LIST_COLUMNS = ['Sheet', 'Key', 'Color', 'Background', 'Keywords']
+export const SHEET_LIST_COLUMNS = ['Sheet', 'Key', 'Color', 'Background', 'Keywords', 'Order']
 
 const NAME_ALIASES = ['description', 'item name', 'item', 'name', 'product']
 const COUNT_COL_RE = /^(qty|quantity|count|counted|on[\s-]?hand|onhand|cases|units)$/i
@@ -37,7 +39,9 @@ function toCategory([label, key, color, bg, keywords]) {
 
 /**
  * @param workbook  XLSX.read(...) result
- * @returns {{ bestSheet, rows, headers, sheetList: object[]|null, countCol: string|null, error: string|null }}
+ * @returns {{ bestSheet, rows, headers, sheetList: object[]|null, sheetModes: object|null, countCol: string|null, error: string|null }}
+ *   sheetModes — { [categoryKey]: 'az' | 'custom' } from the sheet list's Order
+ *                column (only the rows that state one), or null
  */
 export function readCatalogWorkbook(workbook) {
   let bestSheet = null
@@ -71,16 +75,27 @@ export function readCatalogWorkbook(workbook) {
 
   // The export's sheet list (null for every other file).
   let sheetList = null
+  let sheetRows = null
   const tab = workbook.SheetNames.find(s => normSheet(s) === normSheet(SHEETS_TAB))
   if (tab && tab !== bestSheet) {
     const t = XLSX.utils.sheet_to_json(workbook.Sheets[tab], { header: 1, defval: '' })
-    const body = String(t[0]?.[0] || '').trim().toLowerCase() === 'sheet' ? t.slice(1) : t
-    sheetList = body.map(toCategory).filter(Boolean)
+    sheetRows = String(t[0]?.[0] || '').trim().toLowerCase() === 'sheet' ? t.slice(1) : t
   } else {
     const above = allRows.slice(0, headerRowIdx).filter(r => String(r[0] || '').trim() === 'Sheet')
-    if (above.length) sheetList = above.map(r => toCategory(r.slice(1))).filter(Boolean)
+    if (above.length) sheetRows = above.map(r => r.slice(1))
   }
-  if (sheetList && !sheetList.length) sheetList = null
+  let sheetModes = null
+  if (sheetRows) {
+    sheetList = []
+    for (const r of sheetRows) {
+      const cat = toCategory(r)
+      if (!cat) continue
+      sheetList.push(cat)
+      const mode = parseOrderCell(r[5])
+      if (mode) (sheetModes ||= {})[cat.key] = mode
+    }
+  }
+  if (sheetList && !sheetList.length) { sheetList = null; sheetModes = null }
 
   const rows = XLSX.utils.sheet_to_json(ws, { range: headerRowIdx, defval: '' })
   const headers = rows.length ? Object.keys(rows[0]) : []
@@ -91,5 +106,5 @@ export function readCatalogWorkbook(workbook) {
       'Aurelia looks for a sheet named INVItems (or Items). Expected columns: name/description, pack size, pack price, vendor, GL code.'
   }
   const countCol = headers.find(h => COUNT_COL_RE.test(String(h).trim())) || null
-  return { bestSheet, rows, headers, sheetList, countCol, error }
+  return { bestSheet, rows, headers, sheetList, sheetModes, countCol, error }
 }

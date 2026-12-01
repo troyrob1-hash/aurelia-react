@@ -656,14 +656,22 @@ export function catalogLossLines(summary) {
  * incomingCount (optional) = items the file will write, so the confirm states
  * what replaces the catalog as well as what it loses.
  */
-export function catalogLossWarningText(summary, locationLabel, incomingCount = null) {
+export function catalogLossWarningText(summary, locationLabel, incomingCount = null, azSwitching = []) {
   const incoming = incomingCount == null ? [] : ['', `The file will replace them with ${incomingCount} item${incomingCount === 1 ? '' : 's'}.`]
+  // Replace rebuilds every sheet in FILE order, so a sheet set to A to Z
+  // switches to Custom (sheetOrder.planReplaceSheetModes) — say which.
+  const az = (azSwitching || []).filter(Boolean)
+  const azLines = az.length
+    ? ['', `Sheet${az.length === 1 ? '' : 's'} set to A to Z will switch to Custom and show the file's order: ${az.join(', ')}.`]
+    : []
   if (!summary.total && !summary.removedCount) {
     return `Replace the entire item catalog at ${locationLabel}? There's nothing there yet, so nothing will be lost.` +
-      (incomingCount == null ? '' : ` The file adds ${incomingCount} item${incomingCount === 1 ? '' : 's'}.`)
+      (incomingCount == null ? '' : ` The file adds ${incomingCount} item${incomingCount === 1 ? '' : 's'}.`) +
+      (azLines.length ? '\n' + azLines.join('\n') : '')
   }
   const lines = [`Replace the ENTIRE item catalog at ${locationLabel}?`, ...incoming, '', `This deletes all ${summary.total} current item${summary.total === 1 ? '' : 's'}, including:`]
   lines.push(...catalogLossLines(summary))
+  lines.push(...azLines)
   lines.push('', 'A backup of the current catalog is saved automatically, but there is no restore button yet —', 'recovering it means a manual Firestore read. Consider "Add and update" (merge) instead unless you', 'specifically mean to start over.', '', 'Continue?')
   return lines.join('\n')
 }
@@ -708,14 +716,16 @@ export function catalogFileError(rows, headers) {
  * is tested against the code that ships.
  *
  *   build → 0-item guard → confirm → backup → new categories → delete → write
+ *   → sheet order modes (when given)
  *
  * @param input { rows, headers, existingDocs, categories, meta }
  * @param io    { confirm(summary, incomingCount) → bool, backup(existingDocs),
- *                saveCategories(nextCats), deleteItems(existingDocs), writeItems(items) }
+ *                saveCategories(nextCats), deleteItems(existingDocs), writeItems(items),
+ *                saveSheetModes(modes) — optional; the complete modes map to store }
  * @returns { status: 'empty', error } | { status: 'cancelled', summary }
  *        | { status: 'done', items, newCategories, duplicates, summary }
  */
-export async function runCatalogReplace({ rows, headers, existingDocs, categories, meta, sheetList }, io) {
+export async function runCatalogReplace({ rows, headers, existingDocs, categories, meta, sheetList, sheetModes = null }, io) {
   const built = buildCatalogImport(rows, headers, categories, meta, { sheetList })
   if (!built.items.length) return { status: 'empty', error: zeroItemFileMessage(headers) }
 
@@ -728,5 +738,9 @@ export async function runCatalogReplace({ rows, headers, existingDocs, categorie
   else if (built.newCategories.length) await io.saveCategories([...(categories || []), ...built.newCategories])
   await io.deleteItems(existingDocs)
   await io.writeItems(built.items)
+  // Every sheet now holds the file's positions: store the planned order modes
+  // (planReplaceSheetModes — Custom, unless the file's Order column says A to
+  // Z) LAST, so a failed write above never leaves a sheet switched for nothing.
+  if (sheetModes && io.saveSheetModes) await io.saveSheetModes(sheetModes)
   return { status: 'done', items: built.items, newCategories: built.newCategories, duplicates: built.duplicates, summary }
 }

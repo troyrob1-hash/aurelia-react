@@ -156,7 +156,7 @@ describe('Excel export — closing value matches the app', () => {
     // ONE row per item (a split item is on several sheets but gets one row),
     // the full list in sheet order — exportItemsInSheetOrder (tested in
     // tests/exportRoundTrip.test.js).
-    expect(INV).toMatch(/const exportItems = exportItemsInSheetOrder\(items, categories\)/)
+    expect(INV).toMatch(/const exportItems = exportItemsInSheetOrder\(items, categories, sheetModes\)/)
     expect(INV).toMatch(/const rows = exportItems\.map\(i => toRow\(i, exportLedger\.item\(i\.id\), categories\)\)/)
     expect(INV).not.toMatch(/displayGroups\.flatMap\(g => g\.items\.map\(toRow\)\)/)
     expect(INV).toMatch(/exportItems\s*\.filter\(i => !countDisplay\(i, zones, bucketsDone\)\.incomplete\)\.length/)

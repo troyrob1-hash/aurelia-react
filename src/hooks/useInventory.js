@@ -7,6 +7,7 @@ import { useCountsListener } from '@/hooks/useCountsListener'
 import { useToast } from '@/components/ui/Toast'
 import { resolveZones } from '@/lib/zoneHelpers'
 import { nextShelfPosition, nextFlatPosition, shelfWriteChunks, seedPatches, shelfMap, mergeShelfData, planJoinedSheets } from '@/lib/shelfOrder'
+import { normalizeSheetModes, sheetModeWrite } from '@/lib/sheetOrder'
 // Phase 1 model layer — the single source of the zone arithmetic and the
 // honesty rule. The write path CALLS these; it never restates them.
 import { hasBucketData, bucketHasEntry, derivedTotalEaches, mergeRemoteBuckets, itemCountQty, itemTotalEaches, storedCountQty, isBucketed, isSplitItem, countCategoryKeys, bucketsFor, catBucketKey, completedBuckets, categoryTotals, rebucketForMembership, displayCents } from '@/lib/buckets'
@@ -639,6 +640,8 @@ export function useInventory(orgId, locationId, periodKey, user, liveSync = fals
   const [purchases, setPurchases] = useState(0)
   const [categories, setCategories] = useState([])
   const [zones, setZones] = useState(() => resolveZones(null)) // single default zone until a manager configures more (Phase 0)
+  // Per-sheet order modes ({ [sheetKey]: 'az'|'custom' }; missing = Custom).
+  const [sheetModes, setSheetModes] = useState({})
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -741,7 +744,8 @@ export function useInventory(orgId, locationId, periodKey, user, liveSync = fals
         countsSnap,
         countsItemsSnap,
         locCatSnap,
-        locZonesSnap
+        locZonesSnap,
+        sheetOrderSnap
       ] = await Promise.all([
         getDocs(collection(db, 'tenants', orgId, 'inventoryCatalog')),
         getDocs(collection(db, 'tenants', orgId, 'inventory', locId, 'items')),
@@ -766,7 +770,10 @@ export function useInventory(orgId, locationId, periodKey, user, liveSync = fals
         // Per-location ZONE list. Absent until a manager configures zones; until
         // then locZones is null and resolveZones() returns the single default
         // zone, so the location behaves exactly as it does with no zones at all.
-        getDoc(doc(db, 'tenants', orgId, 'inventory', locId, 'settings', 'zones'))
+        getDoc(doc(db, 'tenants', orgId, 'inventory', locId, 'settings', 'zones')),
+        // Per-sheet ORDER MODES (sheetOrder.js). Absent until someone sets one;
+        // a missing mode means Custom, so every existing sheet keeps its order.
+        getDoc(doc(db, 'tenants', orgId, 'inventory', locId, 'settings', 'sheetOrder'))
       ])
 
       // Read master items from the per-tenant inventoryCatalog collection.
@@ -1140,6 +1147,7 @@ export function useInventory(orgId, locationId, periodKey, user, liveSync = fals
       // zone, so a never-configured location is unchanged. resolveZones is the
       // one gate that enforces "no zones doc == one implicit zone".
       setZones(resolveZones(locZonesSnap?.exists() ? locZonesSnap.data().zones : null))
+      setSheetModes(normalizeSheetModes(sheetOrderSnap?.exists() ? sheetOrderSnap.data().modes : null))
 
       if (sessionSnap?.exists()) {
         setSession(sessionSnap.data())
@@ -1480,6 +1488,20 @@ export function useInventory(orgId, locationId, periodKey, user, liveSync = fals
   const setZonesLocal = useCallback((arr) => {
     if (Array.isArray(arr)) setZones(arr)
   }, [])
+
+  // Set ONE sheet's order mode (Edit sheet toggle, or 'az' for a sheet Manage
+  // categories just created). Writes only the mode — positions are never
+  // touched, which is what makes A to Z → Custom restore the saved order.
+  // Per location (settings/sheetOrder), so every counter there sees it.
+  const setSheetMode = useCallback(async (sheetKey, mode) => {
+    if (!orgId || !locationId || !sheetKey) throw new Error('Pick a single location before changing sheet order.')
+    const locId = sanitizeDocId(locationId)
+    await setDoc(doc(db, 'tenants', orgId, 'inventory', locId, 'settings', 'sheetOrder'), sheetModeWrite(sheetKey, mode), { merge: true })
+    setSheetModes(prev => ({ ...prev, ...sheetModeWrite(sheetKey, mode).modes }))
+  }, [orgId, locationId])
+
+  // Replace the in-memory modes after a caller wrote the whole doc (Replace upload).
+  const setSheetModesLocal = useCallback((m) => { setSheetModes(normalizeSheetModes(m)) }, [])
 
   // Apply a membership change to ONE local item: re-shape its in-progress
   // counts (rebucketForMembership — never drops a count) and mark what the
@@ -2507,6 +2529,9 @@ export function useInventory(orgId, locationId, periodKey, user, liveSync = fals
     patchItemFields,
     setCategoriesLocal,
     setZonesLocal,
+    sheetModes,           // per-sheet order modes (sheetOrder.js)
+    setSheetMode,
+    setSheetModesLocal,
     periodLocked,
     markPeriodLocked,
     applyUploadedCounts,

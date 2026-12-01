@@ -59,11 +59,11 @@ export function CountSheetPages({ pages, locationLabel, periodKey, printedAt }) 
   ))
 }
 
-export default function CountSheetPrintModal({ items, categories, locationLabel, periodKey, initialCategory, onClose }) {
+export default function CountSheetPrintModal({ items, categories, modes = null, locationLabel, periodKey, initialCategory, onClose }) {
   const [selected, setSelected] = useState(initialCategory || ALL)
   const sheets = useMemo(
-    () => buildCountSheets(items, categories, selected === ALL ? {} : { only: selected }),
-    [items, categories, selected],
+    () => buildCountSheets(items, categories, selected === ALL ? { modes } : { only: selected, modes }),
+    [items, categories, selected, modes],
   )
   const pages = useMemo(() => paginateSheets(sheets), [sheets])
   const itemRows = sheets.reduce((n, s) => n + s.rows.length, 0)

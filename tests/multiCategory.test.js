@@ -91,7 +91,9 @@ describe('a split item renders on each of its sheets', () => {
 
   it('the screen groups by membership, and split rows get the per-sheet cell', () => {
     const INV = code('src/routes/Inventory.jsx')
-    expect(INV).toMatch(/\.filter\(i => sheetCategoryKeys\(i\)\.includes\(cat\.key\)\)/)
+    // grouping lives in the shared shelfGroups (sheetOrder.js), imported by the screen
+    expect(code('src/lib/sheetOrder.js')).toMatch(/\.filter\(i => sheetCategoryKeys\(i\)\.includes\(cat\.key\)\)/)
+    expect(INV).toMatch(/import \{[^}]*\bshelfGroups\b[^}]*\} from '@\/lib\/sheetOrder'/)
     expect(INV).toMatch(/activeCat === 'all' \|\| sheetCategoryKeys\(i\)\.includes\(activeCat\)/)
     expect(INV).toMatch(/\{isSplitItem\(item\) \? \(\s*<SplitCountCell/)
     expect(INV).toMatch(/sheetKeys=\{cat\.isFlat \? countCategoryKeys\(item\) : \[cat\.key\]\}/)

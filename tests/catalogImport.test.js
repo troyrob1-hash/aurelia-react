@@ -18,6 +18,7 @@ import {
 } from '../src/lib/catalogImport'
 import { assignCategory, getDefaultCategories } from '../src/hooks/useInventory'
 import { buildCountSheets, byShelf } from '../src/lib/countSheets'
+import { flatComparator, FLAT_SHEET_KEY } from '../src/lib/sheetOrder'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const code = p => readFileSync(resolve(ROOT, p), 'utf8')
@@ -38,10 +39,15 @@ describe('1. file order is preserved', () => {
     expect(items.map(i => [i.data.catShelfOrder, i.data.flatShelfOrder])).toEqual([[1, 1], [2, 2], [3, 3], [4, 4]])
   })
 
-  it('on screen and on the printed sheet they come out in FILE order, not A–Z', () => {
+  // Order MODE (sheetOrder.js): the file order is SAVED either way; a Custom
+  // sheet (every existing sheet, and any sheet an upload creates) shows it, an
+  // A to Z sheet lists by name and keeps the file order for a switch back.
+  it('on a Custom sheet (the default) the screen and the printed sheet show FILE order, not A–Z', () => {
     const shown = onScreen(buildCatalogImport(rows, H(rows), CATS).items, CATS)
-    expect([...shown].sort(byShelf('flatShelfOrder')).map(i => i.name))
-      .toEqual(['Zebra Cakes', 'Apple Slices', 'Mango Chunks', 'Banana Chips'])
+    for (const modes of [undefined, {}, { [FLAT_SHEET_KEY]: 'custom' }]) {
+      expect([...shown].sort(flatComparator(modes)).map(i => i.name))
+        .toEqual(['Zebra Cakes', 'Apple Slices', 'Mango Chunks', 'Banana Chips'])
+    }
     // Each printed sheet lists its members in FILE order (they may be inferred
     // into different categories — order is kept within every one of them).
     const fileOrder = ['Zebra Cakes', 'Apple Slices', 'Mango Chunks', 'Banana Chips']
@@ -51,6 +57,20 @@ describe('1. file order is preserved', () => {
       const names = sh.rows.map(r => r.name)
       expect(names).toEqual(fileOrder.filter(n => names.includes(n)))
     }
+  })
+
+  it('on an A to Z sheet they list by name — and the file order is still saved for Custom', () => {
+    const shown = onScreen(buildCatalogImport(rows, H(rows), CATS).items, CATS)
+    const az = Object.fromEntries([...CATS.map(c => [c.key, 'az']), [FLAT_SHEET_KEY, 'az']])
+    expect([...shown].sort(flatComparator(az)).map(i => i.name))
+      .toEqual(['Apple Slices', 'Banana Chips', 'Mango Chunks', 'Zebra Cakes'])
+    for (const sh of buildCountSheets(shown, CATS, { modes: az })) {
+      const names = sh.rows.map(r => r.name)
+      expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)))
+    }
+    expect(shown.map(i => i.catShelfOrder)).toEqual([1, 2, 3, 4])   // positions kept
+    expect([...shown].sort(byShelf('flatShelfOrder')).map(i => i.name))
+      .toEqual(['Zebra Cakes', 'Apple Slices', 'Mango Chunks', 'Banana Chips'])
   })
 
   it('skipped rows (section headers, instructions, totals) leave no gaps', () => {

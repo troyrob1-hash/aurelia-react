@@ -52,12 +52,16 @@ describe('order matches the grouped screen', () => {
     expect(sheets.map(s => s.key)).toEqual(['bar', 'snacks', UNCATEGORIZED_SHEET_KEY])
   })
 
-  it('the screen sorts with the SAME comparator (imported, not a local copy)', () => {
+  it('the screen sorts with the SAME mode-aware comparators as the printed sheets (imported, not a local copy)', () => {
     const INV = code('src/routes/Inventory.jsx')
-    expect(INV).toMatch(/import \{ byShelf, byShelfOn \} from '@\/lib\/countSheets'/)
+    expect(INV).toMatch(/import \{[^}]*\bsheetComparator\b[^}]*\bflatComparator\b[^}]*\} from '@\/lib\/sheetOrder'/)
     expect(INV).not.toMatch(/const byShelf\s*=/)
     expect(INV).not.toMatch(/const byName\s*=/)
-    expect(INV).toMatch(/\.sort\(byShelfOn\(cat\.key\)\)/)
+    expect(INV).not.toMatch(/\.sort\(byShelfOn\(/)
+    expect(INV).toMatch(/import \{[^}]*\bshelfGroups\b[^}]*\} from '@\/lib\/sheetOrder'/)
+    expect(INV).not.toMatch(/function shelfGroups/)
+    expect(code('src/lib/sheetOrder.js')).toMatch(/\.sort\(sheetComparator\(modes, cat\.key\)\)/)
+    expect(code('src/lib/countSheets.js')).toMatch(/sheetComparator\(modes, sheetKey\)/)
   })
 
   it('a sheet equals the screen\'s grouped order for that category', () => {

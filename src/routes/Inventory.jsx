@@ -7,7 +7,7 @@ import { useLocations, cleanLocName } from '@/store/LocationContext'
 import { usePeriod, isShortWeek, dateToKey } from '@/store/PeriodContext'
 import { readPeriodClose, getPriorKey, writePeriodClose, lockPeriod } from '@/lib/pnl'
 import { db } from '@/lib/firebase'
-import { useInventory, fmt$, sanitizeDocId, hasCount, uploadRejectReason } from '@/hooks/useInventory'
+import { useInventory, fmt$, sanitizeDocId, hasCount, uploadRejectReason, assignCategory } from '@/hooks/useInventory'
 import { useAutosave } from '@/hooks/useAutosave'
 import SaveStatusBar from '@/components/SaveStatusBar'
 import { getTopVarianceIssues, calcParStatus, qtyOf } from '@/lib/variance'
@@ -30,7 +30,7 @@ import CategoryManagerModal from '@/components/inventory/CategoryManagerModal'
 import ZoneManagerModal from '@/components/inventory/ZoneManagerModal'
 import CountSheetPrintModal from '@/components/inventory/CountSheetPrintModal'
 import SplitCountCell from '@/components/inventory/SplitCountCell'
-import { byShelf, byShelfOn } from '@/lib/countSheets'
+import { sheetComparator, flatComparator, isAZ, FLAT_SHEET_KEY, planReplaceSheetModes, mergeTouchedAZSheets, sheetLabel, shelfGroups } from '@/lib/sheetOrder'
 import { nextShelfPosition, shelfWriteChunks, seedPatches, reorderChanges, sheetReorderChanges } from '@/lib/shelfOrder'
 import { canEditInventoryCategories } from '@/lib/permissions'
 // Zone display layer (Phase 4). countDisplay is the ONLY correct source for
@@ -91,29 +91,10 @@ function calcConfidence(item) {
 // Inventory Component - Aurelia FMS
 // ═══════════════════════════════════════════════════════════════════════════
 
-// Shelf order is the single default sort: byShelf puts arranged items in
-// ascending shelf position, with un-arranged (null position) items falling to
-// the bottom A-Z. With nothing arranged every item is null → pure A-Z, so this
-// also IS the alphabetical behavior — no separate sort toggle. Flat view: one
-// synthetic group sorted by flatShelfOrder, so the SAME row-rendering code
-// serves both views. Shared by the counting table (filtered items) and Arrange
-// mode (unfiltered items) so their grouping can never drift.
-function shelfGroups(list, categories, viewMode, activeCat) {
-  if (viewMode === 'flat') {
-    const sorted = [...list].sort(byShelf('flatShelfOrder'))
-    if (sorted.length === 0) return []
-    return [{ key: '__flat__', label: null, isFlat: true, color: '#0f172a', bg: '#f8fafc', items: sorted }]
-  }
-  const cats = activeCat === 'all' ? categories : categories.filter(c => c.key === activeCat)
-  // Within-group order: each item's position ON THIS SHEET (byShelfOn — a
-  // split item's own per-sheet entry, else catShelfOrder; null → bottom A-Z).
-  return cats.map(cat => ({
-    ...cat,
-    items: list
-      .filter(i => sheetCategoryKeys(i).includes(cat.key))   // split items appear on each sheet
-      .sort(byShelfOn(cat.key)),
-  })).filter(g => g.items.length > 0)
-}
+// Grouping and order for the counting table, Key items and Edit sheet come
+// from ONE pure function, shelfGroups (src/lib/sheetOrder.js): each sheet in
+// its order mode — A to Z by name, or Custom by saved shelf position (null →
+// bottom A-Z) — so the screen, the printed sheets and the export never drift.
 
 export default function Inventory() {
   const toast = useToast()
@@ -162,7 +143,7 @@ export default function Inventory() {
     const workbook = XLSX.read(data, isCsv ? { raw: true } : undefined)
     // Sheet choice, header row and the export's sheet list: catalogFile.js
     // (shared with the round-trip test, so both read a file the same way).
-    const { bestSheet, rows, headers, sheetList, countCol, error } = readCatalogWorkbook(workbook)
+    const { bestSheet, rows, headers, sheetList, sheetModes, countCol, error } = readCatalogWorkbook(workbook)
     console.log('Using sheet:', bestSheet, '· headers:', headers, '· rows:', rows.length, sheetList ? `· sheet list: ${sheetList.length}` : '')
 
     // Fail-loud on a WRONG SHEET (no name/description column → a cover page or
@@ -184,7 +165,7 @@ export default function Inventory() {
       if (!proceed) { toast.info('Upload cancelled — no changes made.'); return null }
     }
 
-    return { bestSheet, rows, headers, sheetList }
+    return { bestSheet, rows, headers, sheetList, sheetModes }
   }
 
   // Snapshot every current item doc for this location to a dated backup
@@ -316,7 +297,18 @@ export default function Inventory() {
       if (duplicates.length) {
         toast.info(`${duplicates.length} duplicate row${duplicates.length === 1 ? '' : 's'} skipped (same item as an earlier row): ${duplicates.slice(0, 3).map(d => d.name).join(', ')}${duplicates.length > 3 ? '…' : ''}`)
       }
-      setUploadSummary({ mode: 'merge', sheet: bestSheet, toAdd, toUpdate, toHide, notInFile, newCategories, duplicates })
+      // Merge never changes a sheet's order mode. An added item still gets its
+      // end position, but on an A to Z sheet it shows in name order — say so for
+      // every A to Z sheet this merge put an item on (added, or moved there by
+      // "update categories").
+      const mergedCats = newCategories.length ? [...categories, ...newCategories] : categories
+      const sheetsOf = (data) => (Array.isArray(data.countCategories) && data.countCategories.length >= 2)
+        ? data.countCategories : [assignCategory(data, mergedCats)]
+      const azSheets = mergeTouchedAZSheets(sheetModes, [
+        ...toAdd.flatMap(e => sheetsOf(e.data)),
+        ...toUpdate.filter(e => e.data.category != null).flatMap(e => sheetsOf(e.data)),
+      ], toAdd.length > 0).map(k => sheetLabel(k, mergedCats))
+      setUploadSummary({ mode: 'merge', sheet: bestSheet, toAdd, toUpdate, toHide, notInFile, newCategories, duplicates, azSheets })
       if (typeof load === 'function') { console.log('Calling load()...'); await load(); console.log('load() done') }
 
     } catch (err) {
@@ -339,18 +331,27 @@ export default function Inventory() {
     try {
       const parsed = await parseCatalogFile(file)
       if (!parsed) return
-      const { bestSheet, rows, headers, sheetList } = parsed
+      const { bestSheet, rows, headers, sheetList, sheetModes: fileModes } = parsed
 
       const { writeBatch, doc: fbDoc, getDocs, collection: col, setDoc } = await import('firebase/firestore')
       const existingSnap = await getDocs(col(db, 'tenants', orgId, 'inventory', locKey, 'items'))
       const existingDocs = existingSnap.docs.map(d => ({ id: d.id, data: d.data() }))
+      // Replace rebuilds every sheet in file order → every sheet becomes Custom,
+      // except one the file's own Order column marks A to Z (export round trip).
+      const modePlan = planReplaceSheetModes(sheetModes, fileModes)
 
       // The order (and the 0-item guard ahead of every destructive step) lives
       // in runCatalogReplace so it's tested; this supplies only the Firestore I/O.
       const result = await runCatalogReplace(
-        { rows, headers, existingDocs, categories, sheetList, meta: { importedAt: new Date().toISOString(), importedBy: user?.name || user?.email || '' } },
+        { rows, headers, existingDocs, categories, sheetList, sheetModes: modePlan.modes, meta: { importedAt: new Date().toISOString(), importedBy: user?.name || user?.email || '' } },
         {
-          confirm: (summary, incomingCount) => window.confirm(catalogLossWarningText(summary, cleanLocName(location), incomingCount)),
+          confirm: (summary, incomingCount) => window.confirm(catalogLossWarningText(summary, cleanLocName(location), incomingCount,
+            modePlan.switched.map(k => sheetLabel(k, categories)))),
+          // Overwrite (not merge): the plan is the complete map after a replace.
+          saveSheetModes: async (modes) => {
+            await setDoc(fbDoc(db, 'tenants', orgId, 'inventory', locKey, 'settings', 'sheetOrder'), { modes })
+            setSheetModesLocal(modes)
+          },
           backup: async (docs) => { toast.info('Replacing ' + (file?.name || 'file') + '...'); await backupLocationCatalog(locKey, docs) },
           saveCategories: async (nextCats) => {
             await setDoc(
@@ -549,6 +550,9 @@ export default function Inventory() {
     patchItemFields,
     setCategoriesLocal,
     setZonesLocal,
+    sheetModes,
+    setSheetMode,
+    setSheetModesLocal,
     periodLocked,
     markPeriodLocked,
     applyUploadedCounts,
@@ -707,6 +711,11 @@ export default function Inventory() {
   // override doc yet are created; existing docs keep every other field.
   const persistReorder = useCallback(async (groupKey, orderedIds) => {
     if (!orgId || !location || !orderedIds?.length) return
+    // An A to Z sheet can't be arranged (ArrangeList disables drag and the
+    // position boxes there). Defensive: never overwrite its saved positions.
+    if (isAZ(sheetModes, viewMode === 'flat' ? FLAT_SHEET_KEY : groupKey)) return
+    // An A to Z sheet can't be arranged (ArrangeList disables drag and the
+    // position boxes there). Defensive: never overwrite its saved positions.
     const locKey = sanitizeDocId(location)
     const changes = viewMode === 'flat'
       ? reorderChanges(items, 'flatShelfOrder', orderedIds).map(c => ({ ...c, data: { flatShelfOrder: c.pos } }))
@@ -739,7 +748,7 @@ export default function Inventory() {
     } catch (err) {
       toast.error('Failed to save shelf order: ' + (err.message || ''))
     }
-  }, [orgId, location, viewMode, items, toast, patchItemFields])
+  }, [orgId, location, viewMode, items, toast, patchItemFields, sheetModes])
 
   // Autosave lifecycle (debounce + page-exit flush + location-switch flush)
   // is owned by the shared useAutosave hook so every tab behaves identically.
@@ -1085,7 +1094,7 @@ export default function Inventory() {
     // flat/grouped view — because this file can be uploaded back as an item
     // list, and a filtered file fed to "Replace everything" would delete the
     // items the filter hid. A split item counts once in Total Closing Value.
-    const exportItems = exportItemsInSheetOrder(items, categories)
+    const exportItems = exportItemsInSheetOrder(items, categories, sheetModes)
     // One cent ledger for the export (same rule as the screen): each detail
     // row's Closing Value is the item's slice, so rows, Total Closing Value and
     // the By Category sheet all add up to the cent.
@@ -1105,6 +1114,7 @@ export default function Inventory() {
     const fileArgs = {
       locationLabel: cleanLocName(location), periodKey, exportedAt: new Date().toLocaleString(),
       totals: { totalItems, itemsCounted, totalClosingValue, needsReorder }, rows, categories,
+      modes: sheetModes,   // the Sheets tab's Order column (round trip keeps each sheet's mode)
     }
 
     if (format === 'csv') {
@@ -1194,8 +1204,8 @@ export default function Inventory() {
   // a sheet's item order can never drift from the grouped screen's.
 
   const displayGroups = useMemo(
-    () => shelfGroups(displayItems, categories, viewMode, activeCat),
-    [displayItems, activeCat, categories, viewMode])
+    () => shelfGroups(displayItems, categories, viewMode, activeCat, sheetModes),
+    [displayItems, activeCat, categories, viewMode, sheetModes])
 
   // Arrange mode orders WHOLE sheets: built from the UNFILTERED items, so search
   // and the Quick / Section / Zone count modes never apply while arranging.
@@ -1205,15 +1215,15 @@ export default function Inventory() {
   // still picks WHICH sheets show in grouped view (each one whole); the flat
   // list is always the full list.
   const arrangeGroups = useMemo(
-    () => shelfGroups(items, categories, viewMode, viewMode === 'flat' ? 'all' : activeCat),
-    [items, activeCat, categories, viewMode])
+    () => shelfGroups(items, categories, viewMode, viewMode === 'flat' ? 'all' : activeCat, sheetModes),
+    [items, activeCat, categories, viewMode, sheetModes])
 
   // Flat view list: every visible item in one list, no category grouping.
   // Derived purely from displayItems (the same source as the grouped view) so
   // toggling view never touches count data. Mirrors displayGroups' flat sort.
   const flatItems = useMemo(() =>
-    [...displayItems].sort(byShelf('flatShelfOrder'))
-  , [displayItems])
+    [...displayItems].sort(flatComparator(sheetModes))
+  , [displayItems, sheetModes])
 
   // Summary for the flat view (replaces per-category subtotals).
   const flatSummary = useMemo(() => {
@@ -1604,7 +1614,14 @@ export default function Inventory() {
               >Back to counting</button>
             </div>
           )}>
-            <ArrangeList groups={arrangeGroups} viewMode={viewMode} onReorder={persistReorder} filtersActive={!!q || countMode === 'quick' || countMode === 'zone'} />
+            <ArrangeList
+              groups={arrangeGroups} viewMode={viewMode} onReorder={persistReorder}
+              filtersActive={!!q || countMode === 'quick' || countMode === 'zone'}
+              onSetOrderMode={async (key, mode) => {
+                try { await setSheetMode(key, mode) }
+                catch (e) { toast.error("Couldn't change the sheet order: " + (e?.message || e)) }
+              }}
+            />
           </ErrorBoundary>
         ) : displayGroups.map(cat => (
           <div key={cat.key} className={styles.section}>
@@ -2520,6 +2537,15 @@ export default function Inventory() {
                       <div style={{ fontSize: 13, color: '#334155' }}>
                         <strong>{s.toAdd.length}</strong> added, <strong>{s.toUpdate.length}</strong> updated. Nothing was deleted.
                       </div>
+                      {s.azSheets?.length > 0 && (
+                        <div style={sec}>
+                          <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>File order isn't shown on A to Z sheets</div>
+                          <div style={{ fontSize: 13, color: '#334155', marginTop: 2 }}>
+                            {s.azSheets.join(', ')} {s.azSheets.length === 1 ? 'is' : 'are'} set to A to Z, so {s.azSheets.length === 1 ? 'it lists' : 'they list'} items by name.
+                            New items were still saved at the end of the custom order — switch to Custom in Edit sheet to see it.
+                          </div>
+                        </div>
+                      )}
                       {s.newCategories.length > 0 && (
                         <div style={sec}>
                           <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Categories created</div>
@@ -2577,6 +2603,9 @@ export default function Inventory() {
                   .catch(err => toast.error('Could not update items for the deleted category: ' + (err.message || '')))
               }
             }}
+            // A sheet created here starts as A to Z (it has no saved order yet).
+            onSheetCreated={(key) => setSheetMode(key, 'az').catch(err =>
+              toast.error(`The new sheet was created, but couldn't be set to A to Z: ${err?.message || err}`))}
             onClose={() => setShowCatManager(false)}
           />
         )}
@@ -2586,6 +2615,7 @@ export default function Inventory() {
           <CountSheetPrintModal
             items={items}
             categories={categories}
+            modes={sheetModes}
             locationLabel={cleanLocName(location)}
             periodKey={periodKey}
             initialCategory={printSheet === '__all__' ? null : printSheet}

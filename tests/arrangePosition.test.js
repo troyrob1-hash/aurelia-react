@@ -99,7 +99,7 @@ describe('typing k == dragging to slot k', () => {
     expect(body).toMatch(/planMoveTo\(ids, itemId, n\)/)
     expect(body).toMatch(/if \(!next\) return false/)
     expect(body.indexOf('setOrder(')).toBeLessThan(body.indexOf('onReorder?.(groupKey, next)'))
-    expect(code('src/routes/Inventory.jsx')).toMatch(/<ArrangeList groups=\{arrangeGroups\} viewMode=\{viewMode\} onReorder=\{persistReorder\}/)
+    expect(code('src/routes/Inventory.jsx')).toMatch(/<ArrangeList\s+groups=\{arrangeGroups\} viewMode=\{viewMode\} onReorder=\{persistReorder\}/)
   })
 })
 
@@ -189,7 +189,8 @@ describe('wiring', () => {
     const list = code('src/components/inventory/ArrangeList.jsx')
     expect(list).toMatch(/\{g\.isFlat \? \(\s*<span[^>]*>\s*\{pos != null \? `#\$\{pos\}` : '—'\}/)
     expect(list).toMatch(/<PositionBox\s+place=\{idx \+ 1\}/)
-    expect(list).toMatch(/onCommit=\{n => moveTo\(g\.key, item\.id, n\)\}/)
+    // …and never on an A to Z sheet (sheetOrder.js): the box is disabled there
+    expect(list).toMatch(/onCommit=\{n => \{ if \(!az\) moveTo\(g\.key, item\.id, n\) \}\}/)
   })
   it('the box commits through parsePositionInput (invalid → revert) on Enter/blur; Escape reverts', () => {
     const list = code('src/components/inventory/ArrangeList.jsx')
@@ -201,8 +202,8 @@ describe('wiring', () => {
   })
   it('Arrange builds its groups from the UNFILTERED items (search / count modes never apply)', () => {
     const src = code('src/routes/Inventory.jsx')
-    expect(src).toMatch(/const arrangeGroups = useMemo\(\s*\(\) => shelfGroups\(items, categories, viewMode, viewMode === 'flat' \? 'all' : activeCat\)/)
-    expect(src).toMatch(/const displayGroups = useMemo\(\s*\(\) => shelfGroups\(displayItems, categories, viewMode, activeCat\)/)
+    expect(src).toMatch(/const arrangeGroups = useMemo\(\s*\(\) => shelfGroups\(items, categories, viewMode, viewMode === 'flat' \? 'all' : activeCat, sheetModes\)/)
+    expect(src).toMatch(/const displayGroups = useMemo\(\s*\(\) => shelfGroups\(displayItems, categories, viewMode, activeCat, sheetModes\)/)
     expect(code('src/components/inventory/ArrangeList.jsx')).toMatch(/don't apply while arranging/)
   })
 })
