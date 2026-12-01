@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { GripVertical } from 'lucide-react'
+import { GripVertical, ArrowDownAZ } from 'lucide-react'
 import { useDragReorder } from '@/hooks/useDragReorder'
-import { parsePositionInput } from '@/lib/shelfOrder'
+import { parsePositionInput, planSortAZ } from '@/lib/shelfOrder'
 import { isSplitItem } from '@/lib/buckets'
 
 // Stage 2b: LIVE drag-to-reorder arrange view. Renders the same `displayGroups`
@@ -25,13 +25,16 @@ import { isSplitItem } from '@/lib/buckets'
 // Props:
 //   groups    — displayGroups (each: {key, label, color, bg, isFlat?, items[]})
 //   viewMode  — 'grouped' | 'flat'; selects which shelf field to display
-//   onReorder — (groupKey, orderedIds) => void|Promise, fired once on drop
+//   onReorder — (groupKey, orderedIds) => void|Promise, fired once on drop,
+//               on a typed move, and on a confirmed Sort A to Z
 //   filtersActive — search, Key items or a zone is picked (they don't apply here;
 //                   a picked category does — it shows that whole sheet)
 export default function ArrangeList({ groups, viewMode, onReorder, filtersActive = false }) {
   const field = viewMode === 'flat' ? 'flatShelfOrder' : 'catShelfOrder'
-  const { groups: liveGroups, getHandleProps, registerRow, draggingId, moveTo } =
+  const { groups: liveGroups, getHandleProps, registerRow, draggingId, moveTo, setGroupOrder } =
     useDragReorder({ groups, onReorder })
+  // Sort A to Z: the sheet awaiting confirmation (its key + the planned order).
+  const [sortAsk, setSortAsk] = useState(null)
 
   if (!liveGroups || liveGroups.length === 0) {
     return (
@@ -71,13 +74,17 @@ export default function ArrangeList({ groups, viewMode, onReorder, filtersActive
       {liveGroups.map(g => (
         <div key={g.key} style={{ marginBottom: 16 }}>
           <div style={{
-            padding: '8px 14px', fontSize: 13, fontWeight: 600,
+            display: 'flex', alignItems: 'center', gap: 8,
+            padding: '6px 8px 6px 14px', fontSize: 13, fontWeight: 600,
             color: g.isFlat ? '#0f172a' : g.color,
             background: g.isFlat ? '#f8fafc' : g.bg,
             borderRadius: '8px 8px 0 0', border: '1px solid #e2e8f0', borderBottom: 'none',
           }}>
-            {g.isFlat ? 'All Items' : g.label}
-            <span style={{ marginLeft: 8, fontWeight: 500, color: '#64748b' }}>{g.items.length}</span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {sheetName(g)}
+              <span style={{ marginLeft: 8, fontWeight: 500, color: '#64748b' }}>{g.items.length}</span>
+            </span>
+            <SortAZButton group={g} onAsk={setSortAsk} />
           </div>
 
           <div style={{ border: '1px solid #e2e8f0', borderRadius: '0 0 8px 8px' }}>
@@ -134,6 +141,91 @@ export default function ArrangeList({ groups, viewMode, onReorder, filtersActive
           </div>
         </div>
       ))}
+
+      {sortAsk && (
+        <SortAZConfirm
+          ask={sortAsk}
+          onCancel={() => setSortAsk(null)}
+          onConfirm={() => { setGroupOrder(sortAsk.key, sortAsk.orderedIds); setSortAsk(null) }}
+        />
+      )}
+    </div>
+  )
+}
+
+const sheetName = g => (g.isFlat ? 'All items' : g.label)
+
+// "Sort A to Z" for one sheet. Plans from the sheet AS SHOWN (live order), so
+// ties keep their current place; disabled when the sheet already reads A to Z.
+function SortAZButton({ group, onAsk }) {
+  const sheetKey = group.isFlat ? null : group.key
+  const plan = planSortAZ(group.items, sheetKey)
+  const disabled = group.items.length < 2 || plan.alreadySorted
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={disabled ? 'Already in A to Z order' : `Sort ${sheetName(group)} A to Z`}
+      aria-label={`Sort ${sheetName(group)} A to Z`}
+      onClick={() => onAsk({
+        key: group.key,
+        name: sheetName(group),
+        orderedIds: plan.orderedIds,
+        hasSplit: !group.isFlat && group.items.some(isSplitItem),
+      })}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
+        padding: '4px 10px', fontSize: 12, fontWeight: 600, borderRadius: 6,
+        border: '1px solid #cbd5e1', background: '#fff',
+        color: disabled ? '#94a3b8' : '#0f172a',
+        cursor: disabled ? 'default' : 'pointer',
+      }}
+    >
+      <ArrowDownAZ size={14} /> Sort A to Z
+    </button>
+  )
+}
+
+// Confirm before replacing a sheet's custom order — it can't be undone except
+// by re-arranging by hand.
+function SortAZConfirm({ ask, onCancel, onConfirm }) {
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onCancel() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onCancel])
+  return (
+    <div
+      onClick={onCancel}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 4000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Sort ${ask.name} A to Z`}
+        onClick={e => e.stopPropagation()}
+        style={{ background: '#fff', borderRadius: 12, width: 'min(440px, 100%)', padding: '20px 22px', boxShadow: '0 20px 50px rgba(0,0,0,0.25)' }}
+      >
+        <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Sort “{ask.name}” A to Z?</div>
+        <p style={{ fontSize: 13, color: '#334155', lineHeight: 1.5, margin: '10px 0 0' }}>
+          This replaces the current custom order of <strong>{ask.name}</strong> with alphabetical order by item name.
+          You can't undo it except by arranging the sheet again by hand.
+        </p>
+        <p style={{ fontSize: 12, color: '#64748b', lineHeight: 1.5, margin: '8px 0 0' }}>
+          Only this sheet's order changes{ask.hasSplit ? ' — items also counted on other sheets keep their place there' : ''}.
+          Counts, categories and par levels are not touched.
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
+          <button type="button" onClick={onCancel}
+            style={{ padding: '7px 14px', fontSize: 13, borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', cursor: 'pointer' }}>
+            Cancel
+          </button>
+          <button type="button" onClick={onConfirm} autoFocus
+            style={{ padding: '7px 14px', fontSize: 13, fontWeight: 600, borderRadius: 8, border: 'none', background: '#0f172a', color: '#fff', cursor: 'pointer' }}>
+            Sort A to Z
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

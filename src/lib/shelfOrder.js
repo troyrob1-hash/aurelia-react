@@ -27,7 +27,7 @@
  *
  * Pure — no Firestore. Callers own the writes (see shelfWriteChunks).
  */
-import { byShelf, sheetPosition } from '@/lib/countSheets'
+import { byShelf, byName, sheetPosition } from '@/lib/countSheets'
 import { sheetCategoryKeys, isSplitItem } from '@/lib/buckets'
 
 /**
@@ -243,4 +243,40 @@ export function sheetReorderChanges(items, sheetKey, orderedIds) {
     if (sheetPosition(item, sheetKey) !== idx + 1) changes.push({ id, pos: idx + 1, data: sheetShelfWrite(item, sheetKey, idx + 1) })
   })
   return changes
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Sort A to Z (Edit sheet mode)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Plan "Sort A to Z" for ONE sheet: a category sheet (`sheetKey`) or the flat
+ * All items list (`sheetKey` null). Why it exists: a hand-added item goes to
+ * the END of its sheet (planShelfAppend) and a renamed item keeps its old
+ * place, so a sheet drifts out of alphabetical order with no way back short of
+ * dragging every row.
+ *
+ * Order: case-insensitive by name — byName, the same comparator the screen
+ * uses for un-arranged items. Ties (same name ignoring case) keep their
+ * current relative order (stable sort over `items` as displayed).
+ *
+ * Writes: EXACTLY what Arrange would write for that order — reorderChanges on
+ * flatShelfOrder for the flat list, sheetReorderChanges for a category sheet
+ * (sheetShelfOrder[sheet] for a split item, so its other sheets keep their
+ * place; catShelfOrder otherwise). Only positions that change are written;
+ * counts, categories, par levels and other sheets are never part of a write.
+ *
+ * @param items     the sheet's items in their CURRENT displayed order
+ * @param sheetKey  category key, or null for the flat list
+ * @returns {{ orderedIds, changes, alreadySorted }}
+ *   alreadySorted — the sheet already reads A to Z (nothing would move)
+ */
+export function planSortAZ(items, sheetKey = null) {
+  const list = (items || []).filter(Boolean)
+  const orderedIds = [...list].sort(byName).map(i => i.id)
+  const alreadySorted = orderedIds.every((id, k) => String(id) === String(list[k].id))
+  const changes = sheetKey == null
+    ? reorderChanges(list, 'flatShelfOrder', orderedIds).map(c => ({ ...c, data: { flatShelfOrder: c.pos } }))
+    : sheetReorderChanges(list, sheetKey, orderedIds)
+  return { orderedIds, changes, alreadySorted }
 }
