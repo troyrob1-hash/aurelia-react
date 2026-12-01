@@ -3,15 +3,17 @@
 // as scripts/copy-inventory-catalog.cjs: every source item doc is written with
 // the same id and data (so sheet membership, per-sheet positions, key flags and
 // par levels come with it), target docs the source doesn't have are deleted,
-// and the categories / zones docs are set to the source's (or deleted when the
-// source has none, so both fall back the same way).
+// and the categories / zones / sheetOrder docs are set to the source's (or
+// deleted when the source has none, so all fall back the same way — a missing
+// sheetOrder means every sheet Custom; see sheetOrder.js).
 //
 // Never reads or writes counts, sessions, snapshots or P&L — past weeks' count
 // records stay exactly as they are.
 //
 // I/O is injected (same pattern as runCatalogReplace) so every guard and the
 // write order are testable without Firestore:
-//   io.readCatalog(locId)  -> { items: [{ id, data }], categories: [] | null, zones: [] | null }
+//   io.readCatalog(locId)  -> { items: [{ id, data }], categories: [] | null, zones: [] | null,
+//                               sheetOrder: { [sheetKey]: 'az'|'custom' } | null }
 //   io.countWeek(locId, weekKey) -> number of count records for that week
 //   io.backup(locId, catalog) -> backup id (written BEFORE anything changes)
 //   io.commit(ops)          -> writes one chunk: [{ type: 'set'|'delete', path, data }]
@@ -50,6 +52,9 @@ export function planCatalogCopy(source, target) {
   ops.push(source.zones
     ? { type: 'set', path: 'settings/zones', data: { zones: source.zones } }
     : { type: 'delete', path: 'settings/zones' })
+  ops.push(source.sheetOrder
+    ? { type: 'set', path: 'settings/sheetOrder', data: { modes: source.sheetOrder } }
+    : { type: 'delete', path: 'settings/sheetOrder' })
   for (const d of target.items) if (!srcIds.has(d.id)) ops.push({ type: 'delete', path: `items/${d.id}` })
   return ops
 }
@@ -63,12 +68,13 @@ export function chunk(ops, size = COPY_CHUNK) {
 const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x))
   ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x)
 
-/** True when two catalogs are identical (items by id + data, categories, zones). */
+/** True when two catalogs are identical (items by id + data, categories, zones, sheet order modes). */
 export function catalogsMatch(a, b) {
   if (a.items.length !== b.items.length) return false
   const byId = new Map(b.items.map(d => [d.id, d.data]))
   if (!a.items.every(d => byId.has(d.id) && stable(byId.get(d.id)) === stable(d.data))) return false
   return stable(a.categories || null) === stable(b.categories || null) && stable(a.zones || null) === stable(b.zones || null)
+    && stable(a.sheetOrder || null) === stable(b.sheetOrder || null)
 }
 
 /**
@@ -129,15 +135,17 @@ export function firestoreCopyIo(orgId, actor = null) {
   let target = null
   return {
     async readCatalog(loc) {
-      const [itemsSnap, catSnap, zoneSnap] = await Promise.all([
+      const [itemsSnap, catSnap, zoneSnap, orderSnap] = await Promise.all([
         getDocs(collection(db, ...base(loc), 'items')),
         getDoc(doc(db, ...base(loc), 'settings', 'categories')),
         getDoc(doc(db, ...base(loc), 'settings', 'zones')),
+        getDoc(doc(db, ...base(loc), 'settings', 'sheetOrder')),
       ])
       return {
         items: itemsSnap.docs.map(d => ({ id: d.id, data: d.data() })),
         categories: catSnap.exists() ? (catSnap.data().categories ?? null) : null,
         zones: zoneSnap.exists() ? (zoneSnap.data().zones ?? null) : null,
+        sheetOrder: orderSnap.exists() ? (orderSnap.data().modes ?? null) : null,
       }
     },
     async countWeek(loc, weekKey) {
@@ -156,7 +164,7 @@ export function firestoreCopyIo(orgId, actor = null) {
         await batch.commit()
       }
       await setDoc(doc(db, ...base(loc), 'settings', `catalogBackup-${ts}`), {
-        categories: catalog.categories, zones: catalog.zones, items: catalog.items.length,
+        categories: catalog.categories, zones: catalog.zones, sheetOrder: catalog.sheetOrder ?? null, items: catalog.items.length,
         reason: 'copy-from-site', takenAt: new Date().toISOString(), takenBy: actor,
       })
       return ts

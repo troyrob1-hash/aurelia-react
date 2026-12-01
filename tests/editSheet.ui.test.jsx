@@ -117,7 +117,7 @@ describe('Replace still runs backup + zero-item guard + named confirm', () => {
   const body = src.slice(src.indexOf('async function replaceCatalog('), src.indexOf('const { periodKey, isCurrentPeriod'))
   it('replaceCatalog still goes through runCatalogReplace with the named-losses confirm and the backup', () => {
     expect(body).toMatch(/runCatalogReplace\(/)
-    expect(body).toMatch(/confirm: \(summary, incomingCount\) => window\.confirm\(catalogLossWarningText\(summary, cleanLocName\(location\), incomingCount\)\)/)
+    expect(body).toMatch(/confirm: \(summary, incomingCount\) => window\.confirm\(catalogLossWarningText\(summary, cleanLocName\(location\), incomingCount,\s*modePlan\.switched\.map\(k => sheetLabel\(k, categories\)\)\)\)/)
     expect(body).toMatch(/backup: async \(docs\) => \{[^}]*await backupLocationCatalog\(locKey, docs\) \}/)
     expect(body).toMatch(/result\.status === 'empty'/)
   })

@@ -22,10 +22,12 @@ import { scanCategoryUsageInLocation, renameCategoryInLocation } from '@/lib/inv
 //   categories        — current in-memory list (the seed/initial state)
 //   onSaved(nextArray)— called after each successful write so the parent can
 //                       refresh in-memory categories WITHOUT a reload
+//   onSheetCreated(key) — called once a NEW category is saved, so the parent can
+//                       start it as A to Z (sheetOrder.js)
 //   onClose           — dismiss
 // sheetUsage (optional): catKey → { onSheet, withCounts } — split items counted on
 // that sheet, so the delete prompt can say their counts merge into home.
-export default function CategoryManagerModal({ orgId, locationId, categories, onSaved, onClose, sheetUsage }) {
+export default function CategoryManagerModal({ orgId, locationId, categories, onSaved, onSheetCreated, onClose, sheetUsage }) {
   const [cats, setCats] = useState(() => (Array.isArray(categories) ? categories : []))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
@@ -61,9 +63,11 @@ export default function CategoryManagerModal({ orgId, locationId, categories, on
         { merge: true }
       )
       onSaved?.(nextArray)
+      return true
     } catch (e) {
       setError('Save failed: ' + (e.message || 'unknown error'))
       setCats(prev) // revert
+      return false
     } finally {
       setSaving(false)
     }
@@ -106,7 +110,7 @@ export default function CategoryManagerModal({ orgId, locationId, categories, on
     const key = uniqueKey(slugify(label), cats.map(c => c.key))
     const { color, bg } = PALETTE[addColorIdx % PALETTE.length]
     newKeys.add(key)
-    persist([...cats, { key, label, color, bg, keywords: [] }])
+    persist([...cats, { key, label, color, bg, keywords: [] }]).then(ok => { if (ok) onSheetCreated?.(key) })
     setAddLabel('')
     setAddColorIdx(i => (i + 1) % PALETTE.length)
   }

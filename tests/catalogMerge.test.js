@@ -340,7 +340,7 @@ describe('full replace: the loss summary names exact counts, not a generic warni
     const SRC = code('src/routes/Inventory.jsx')
     const LIB = code('src/lib/catalogImport.js')
     const fn = SRC.slice(SRC.indexOf('async function replaceCatalog'), SRC.indexOf('const { periodKey, isCurrentPeriod'))
-    expect(fn).toMatch(/confirm: \(summary, incomingCount\) => window\.confirm\(catalogLossWarningText\(summary, cleanLocName\(location\), incomingCount\)\)/)
+    expect(fn).toMatch(/confirm: \(summary, incomingCount\) => window\.confirm\(catalogLossWarningText\(summary, cleanLocName\(location\), incomingCount,\s*modePlan\.switched\.map\(k => sheetLabel\(k, categories\)\)\)\)/)
     expect(fn).toMatch(/if \(result\.status === 'cancelled'\) \{ toast\.info\('Replace cancelled — no changes made\.'\); return \}/)
     const run = LIB.slice(LIB.indexOf('export async function runCatalogReplace'))
     const confirmAt = run.indexOf('io.confirm(')

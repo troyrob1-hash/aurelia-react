@@ -134,7 +134,8 @@ describe('chunked writes and partial failure', () => {
     }
     const r = await runCatalogCopy({ sourceLoc: 'SRC', targetLoc: 'DST', weekKey: W3, locked: false }, fake)
     expect(r.status).toBe('done')
-    expect(commits.map(c => c.length)).toEqual([400, 400, 153])
+    // 950 items + categories, zones and sheetOrder settings ops + 1 delete
+    expect(commits.map(c => c.length)).toEqual([400, 400, 154])
     expect(commits.every(c => c.length <= COPY_CHUNK)).toBe(true)
     const flat = commits.flat()
     expect(flat.at(-1)).toEqual({ type: 'delete', path: 'items/old' })
@@ -173,6 +174,7 @@ describe('helpers', () => {
       { type: 'set', path: 'items/a', data: { n: 1 } },
       { type: 'delete', path: 'settings/categories' },
       { type: 'set', path: 'settings/zones', data: { zones: [{ key: 'z' }] } },
+      { type: 'delete', path: 'settings/sheetOrder' },   // source has no order modes → target falls back to all Custom
       { type: 'delete', path: 'items/b' },
     ])
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]])

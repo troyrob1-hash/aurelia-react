@@ -28,6 +28,7 @@
 // here, and the home category is always included.
 
 import { sheetCategoryKeys, isSplitItem } from '@/lib/buckets'
+import { sheetComparator, orphanComparator } from '@/lib/sheetOrder'
 
 export const UNCATEGORIZED_SHEET_KEY = '__uncategorized__'
 export const UNCATEGORIZED_SHEET_LABEL = 'Not in any category'
@@ -130,12 +131,17 @@ function toRow(item) {
  *                             empty, so the caller can say "no items"). Omitted →
  *                             every category that has items, in category order,
  *                             then the "Not in any category" sheet if needed.
+ * @param {object} [opts.modes] the location's per-sheet order modes (sheetOrder.js):
+ *                             an A to Z sheet prints by name, a Custom one by its
+ *                             saved positions; "Not in any category" follows the
+ *                             flat list's mode. Omitted → every sheet Custom.
  * @returns {Array<{key, label, rows}>}
  */
 export function buildCountSheets(items, categories, opts = {}) {
   const list = Array.isArray(items) ? items.filter(Boolean) : []
   const cats = Array.isArray(categories) ? categories.filter(c => c && c.key) : []
-  const sortRows = (arr, sheetKey) => [...arr].sort(sheetKey ? byShelfOn(sheetKey) : byShelf('catShelfOrder')).map(toRow)
+  const modes = opts.modes || null
+  const sortRows = (arr, sheetKey) => [...arr].sort(sheetKey ? sheetComparator(modes, sheetKey) : orphanComparator(modes)).map(toRow)
   const sheetFor = cat => ({
     key: cat.key,
     label: cat.label || cat.key,

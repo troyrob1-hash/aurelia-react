@@ -18,7 +18,7 @@
 
 import { qtyOf } from '@/lib/variance'
 import { allocateItemValue, displayCents, countCategoryKeys, isSplitItem } from '@/lib/buckets'
-import { byShelf, byShelfOn } from '@/lib/countSheets'
+import { sheetComparator, flatComparator, sheetOrderMode, ORDER_LABEL } from '@/lib/sheetOrder'
 import { formatAlsoOn, EXPORT_MARKER } from '@/lib/catalogImport'
 
 // `cents` — the item's slice of the cent ledger (displayCents). When given,
@@ -74,26 +74,32 @@ export function inventoryExportRow(item, cents, categories = null) {
  * in the location's order), in that sheet's on-screen order; anything without
  * a home sheet last, in flat order. The full list — never the search-filtered
  * view — so a file uploaded back with Replace can't silently drop items.
+ * `modes` (sheetOrder.js): each sheet in its own order mode, as on screen. The
+ * Position columns always carry the SAVED positions (an A to Z sheet keeps
+ * them), and the Sheets tab's Order column carries the mode, so a round trip
+ * restores both.
  */
-export function exportItemsInSheetOrder(items, categories) {
+export function exportItemsInSheetOrder(items, categories, modes = null) {
   const list = Array.isArray(items) ? items : []
   const out = []
   const placed = new Set()
   for (const c of Array.isArray(categories) ? categories : []) {
-    for (const i of list.filter(x => x._cat === c.key).sort(byShelfOn(c.key))) {
+    for (const i of list.filter(x => x._cat === c.key).sort(sheetComparator(modes, c.key))) {
       if (placed.has(i.id)) continue
       placed.add(i.id); out.push(i)
     }
   }
-  out.push(...list.filter(i => !placed.has(i.id)).sort(byShelf('flatShelfOrder')))
+  out.push(...list.filter(i => !placed.has(i.id)).sort(flatComparator(modes)))
   return out
 }
 
 /** The location's sheets for the export's "Sheets" tab / CSV "Sheet," lines (see catalogFile). */
-export function sheetListRows(categories) {
+export function sheetListRows(categories, modes = null) {
   return (Array.isArray(categories) ? categories : []).filter(c => c?.key).map(c => ({
     'Sheet': c.label || c.key, 'Key': c.key, 'Color': c.color || '', 'Background': c.bg || '',
     'Keywords': (c.keywords || []).join('|'),
+    // The sheet's order mode — read back on import (catalogFile → Replace).
+    'Order': ORDER_LABEL[sheetOrderMode(modes, c.key)],
   }))
 }
 
@@ -179,7 +185,7 @@ export function byCategoryRows(items, categories) {
  * read back by Upload item list), the detail header + rows, and a totals row
  * placed by header NAME (the old fixed positions had drifted a column).
  */
-export function buildExportCsv({ locationLabel, periodKey, exportedAt, totals, rows, categories }) {
+export function buildExportCsv({ locationLabel, periodKey, exportedAt, totals, rows, categories, modes = null }) {
   const headers = Object.keys(rows[0] || {})
   const lines = [
     ['Inventory Count Report'],
@@ -193,7 +199,7 @@ export function buildExportCsv({ locationLabel, periodKey, exportedAt, totals, r
     ['Total Closing Value', '$' + totals.totalClosingValue.toFixed(2)],
     ['Items Needing Reorder', totals.needsReorder],
     [''],
-    ...sheetListRows(categories).map(r => ['Sheet', r['Sheet'], r['Key'], r['Color'], r['Background'], r['Keywords']]),
+    ...sheetListRows(categories, modes).map(r => ['Sheet', r['Sheet'], r['Key'], r['Color'], r['Background'], r['Keywords'], r['Order']]),
     [''],
     headers,
     ...rows.map(r => headers.map(h => r[h])),
@@ -205,7 +211,7 @@ export function buildExportCsv({ locationLabel, periodKey, exportedAt, totals, r
 }
 
 /** The export's workbook: Summary, Inventory Count (detail), Sheets, By Category. */
-export function buildExportWorkbook(XLSX, { locationLabel, periodKey, exportedAt, totals, rows, categories, catRows }) {
+export function buildExportWorkbook(XLSX, { locationLabel, periodKey, exportedAt, totals, rows, categories, catRows, modes = null }) {
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
     ['Inventory Count Report'],
@@ -232,7 +238,7 @@ export function buildExportWorkbook(XLSX, { locationLabel, periodKey, exportedAt
   ]
   XLSX.utils.book_append_sheet(wb, detail, 'Inventory Count')
   // The location's sheets, in order — Upload item list rebuilds them from this.
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetListRows(categories)), 'Sheets')
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetListRows(categories, modes)), 'Sheets')
   if (catRows) {
     const catSheet = XLSX.utils.json_to_sheet(catRows)
     catSheet['!cols'] = [{ wch: 26 }, { wch: 30 }, { wch: 12 }, { wch: 14 }]
